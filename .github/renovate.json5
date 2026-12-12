@@ -3,4 +3,11 @@
   // updates and a lock file refresh every Monday, merged once the checks are
   // green. See https://github.com/stefgo/renovate-config.
   extends: ["github>stefgo/renovate-config"],
+  packageRules: [
+    {
+      description: "The preset merges Python updates by hand because Home Assistant decides the version there. Here Python only runs the lint and mkdocs, and the Documentation check builds the site on the new version, so a green update is merged like any other.",
+      matchDepNames: ["python"],
+      automerge: true,
+    },
+  ],
 }
