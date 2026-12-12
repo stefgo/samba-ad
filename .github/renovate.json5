@@ -1,0 +1,6 @@
+{
+  // Updates of the actions, the base image and docs/requirements.txt, security
+  // updates and a lock file refresh every Monday, merged once the checks are
+  // green. See https://github.com/stefgo/renovate-config.
+  extends: ["github>stefgo/renovate-config"],
+}

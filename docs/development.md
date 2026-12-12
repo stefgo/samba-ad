@@ -71,10 +71,10 @@ job prunes untagged and old `sha-*` images.
 
 The SADM agent comes from `ghcr.io/stefgo/sadm-client:main`
 (`SADM_CLIENT_TAG` in the Dockerfile); pin it to a release tag once
-sadm-client publishes releases. Dependabot proposes updates of the GitHub
-Actions once a month in one pull request, which `dependabot-auto-merge.yml`
-merges once its checks are green; the versions in `docs/requirements.txt` are
-raised by hand.
+sadm-client publishes releases. Updates of the GitHub Actions, the Debian base
+image and `docs/requirements.txt` come from the shared Renovate runner in
+[renovate-config](https://github.com/stefgo/renovate-config) (config:
+`.github/renovate.json5`) as pull requests, merged once their checks are green.
 
 ## Branches
 
@@ -82,8 +82,8 @@ The project works without pull requests, like the other stefgo projects.
 Work happens on local branches, which are merged into `main` locally; only
 `main` and tags are pushed. `.githooks/pre-push` refuses every other branch;
 it is active once `git config core.hooksPath .githooks` is set (see
-[Releases](#releases)). The one exception are Dependabot's pull requests,
-which are merged automatically.
+[Releases](#releases)). The one exception are Renovate's pull requests,
+which it merges itself once their checks are green.
 
 ## Checks
 
