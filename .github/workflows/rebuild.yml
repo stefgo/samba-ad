@@ -1,30 +1,112 @@
-# Rebuilds the last stable release every week, so that latest and its version
-# tags pick up Debian and Samba updates. build.yml is started on the release
-# tag, so the tags are decided there and nowhere else.
-name: Weekly rebuild
+# Checks every day whether a rebuild of the last stable release would update
+# anything -- a Debian package, the base image or the SADM agent -- and
+# rebuilds it only then. Renovate cannot do this: the Dockerfile names no
+# package versions. build.yml is started on the release tag, so the tags are
+# decided there and nowhere else.
+name: Update image
 
 on:
   schedule:
-    - cron: "17 3 * * 1"
+    - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild without checking for updates"
+        type: boolean
+        default: false
+
+concurrency:
+  group: update-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  release:
+    name: Find the last release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      # The latest release is never a draft or a prerelease
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # Debian publishes the architectures independently of each other
+  check:
+    name: Check for updates
+    needs: release
+    if: ${{ !inputs.force }}
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    # One output per architecture: the jobs of a matrix share their outputs
+    outputs:
+      amd64: ${{ steps.check.outputs.amd64 }}
+      arm64: ${{ steps.check.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # The Dockerfile the image is rebuilt from
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          path: release
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: check
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          updates=$(.github/scripts/check-updates.sh "$IMAGE:latest" release/docker/Dockerfile)
+          {
+            echo "### Updates ($ARCH)"
+            echo '```'
+            echo "${updates:-none, the image is current}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$updates" ]; then
+            echo "$ARCH=true" >> "$GITHUB_OUTPUT"
+          fi
+
   rebuild:
+    name: Start the build
+    needs: [release, check]
+    # check is skipped with force; a failed check starts no build
+    if: >-
+      ${{ !failure() && !cancelled() && (inputs.force
+      || needs.check.outputs.amd64 == 'true' || needs.check.outputs.arm64 == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       actions: write # starts build.yml
-      contents: read # reads the latest release
     steps:
       - name: Start build.yml on the last release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.release.outputs.tag }}
         run: |
-          # The latest release is never a draft or a prerelease
-          ref=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
-          if [ -z "$ref" ]; then
-            echo "There is no release yet; rebuilding main instead."
-            ref=main
-          fi
-          gh workflow run build.yml --ref "$ref"
-          echo "build.yml started on $ref" >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run build.yml --ref "$TAG"
+          echo "build.yml started on $TAG" >> "$GITHUB_STEP_SUMMARY"

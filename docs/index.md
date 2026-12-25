@@ -11,7 +11,7 @@ Server; users, groups and group policies are managed with the usual tools
 - **Checks before it acts:** wrong settings stop the container with a message
   that says what to change; `diagnose` checks a running domain controller.
 - **Current components:** Debian with Samba from its backports. The image is
-  rebuilt every week with the current packages.
+  checked for package updates every day and rebuilt when there are any.
 - **Optional:** a shared virtual address for several domain controllers
   (VRRP) with a certificate from Let's Encrypt for LDAPS on it, and the agent of
   [Samba AD Manager](https://github.com/stefgo/samba-ad-manager).

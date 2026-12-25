@@ -28,7 +28,7 @@ jobs:
       # Preinstalled on the runner
       - name: shellcheck
         run: |
-          shellcheck -x init.sh tests/*.sh .githooks/* docker/lib/*.sh \
+          shellcheck -x init.sh tests/*.sh .githooks/* .github/scripts/*.sh docker/lib/*.sh \
             docker/bin/entrypoint.sh docker/bin/letsencrypt.sh docker/bin/diagnose \
             docker/bin/healthcheck docker/bin/backup
 

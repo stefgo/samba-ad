@@ -1,8 +1,8 @@
 # samba-ad
 
 A Samba Active Directory domain controller as a Docker container, with BIND 9
-as DNS server. Debian with Samba from its backports; the image is rebuilt
-every week with the current packages.
+as DNS server. Debian with Samba from its backports; the image is checked
+for package updates every day and rebuilt when there are any.
 
 The image contains the agent of
 [Samba AD Manager](https://github.com/stefgo/samba-ad-manager) (SADM), which

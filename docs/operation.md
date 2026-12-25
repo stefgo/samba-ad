@@ -36,8 +36,8 @@ DNS, Kerberos, LDAP and SMB answer;
 
 ## Update
 
-The image is rebuilt every week with the current Debian and Samba packages
-and published as `latest`. To update a domain controller:
+The image is checked for updates of its Debian and Samba packages every day,
+rebuilt when there are any, and published as `latest`. To update a domain controller:
 
 ```sh
 docker compose pull
@@ -50,7 +50,7 @@ docker compose exec samba-dc diagnose
 - **Back up first** (`backup`). A newer Samba may upgrade the database; going
   back to an older image is then not possible.
 - **Release lines:** `SAMBA_IMAGE_TAG=1.2` in `.env` stays on the 1.2 line,
-  which still gets the weekly package updates. `X.Y.Z` pins one release.
+  which still gets the package updates. `X.Y.Z` pins one release.
   The changes of each release are in the
   [releases](https://github.com/stefgo/samba-ad/releases).
 - An unattended update tool (e.g. Watchtower) would update every domain

@@ -64,10 +64,19 @@ until the smoke test passed on both architectures.
 | `main` | The main branch, built on every change below `docker/` or `tests/` |
 | `sha-<commit>` | One commit of main |
 
-Every Monday the last release is rebuilt with the current Debian and Samba
-packages under the same tags (`rebuild.yml`). `latest` therefore moves with
-a release and with the weekly rebuild, never with a push to main. A nightly
-job prunes untagged and old `sha-*` images.
+Every day `rebuild.yml` checks on both architectures whether a rebuild of the
+last release would update anything: a Debian or Samba package, the Debian base
+image or the SADM agent. Only then is the release rebuilt under the same tags;
+the summary of the run lists the updates. `latest` therefore moves with a
+release and with such a rebuild, never with a push to main. Started by hand
+with `force`, the workflow rebuilds without checking. The check also runs
+locally:
+
+```sh
+.github/scripts/check-updates.sh ghcr.io/stefgo/samba-ad:latest
+```
+
+A nightly job prunes untagged and old `sha-*` images.
 
 The SADM agent comes from `ghcr.io/stefgo/sadm-client:main`
 (`SADM_CLIENT_TAG` in the Dockerfile); pin it to a release tag once
