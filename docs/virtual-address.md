@@ -64,8 +64,14 @@ One for the instance of `SAMBA_LDAP_VIRTUAL_ADDRESSES` that follows the LDAP
 services of Samba:
 
 ```sh
-/usr/bin/nc -z -w 1 127.0.0.1 389 && /usr/bin/nc -z -w 1 127.0.0.1 636
+/etc/keepalived/scripts/check-ldap-samba.sh
 ```
+
+The script asks Samba on both ports for an answer. It is one of the
+[sample scripts](https://github.com/stefgo/keepalived/tree/main/samples) of
+the keepalived image; its README describes the installation. Do not join two
+commands with `&&`: keepalived runs a check without a shell, and such a line
+always fails.
 
 With one address in both settings, one instance runs both checks. The
 container's health check also covers haproxy, and `diagnose` checks DNS and
