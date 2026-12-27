@@ -5,9 +5,10 @@
 # decided there and nowhere else.
 name: Update image
 
+# Started every day by rebuild.yml of stefgo/renovate-config, which waits for the
+# build and reports a failure. Not by a schedule here, which GitHub disables after
+# 60 days without a commit. That script knows the job "Start the build" by name.
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       force:

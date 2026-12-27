@@ -18,7 +18,7 @@ on:
       - docker/**
       - tests/**
       - .github/workflows/build.yml
-  # Started by release.yml for a new tag and by rebuild.yml every week
+  # Started by release.yml for a new tag and by rebuild.yml for updates
   workflow_dispatch:
 
 # A second push to main makes the older build pointless. Tag builds are never

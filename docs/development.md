@@ -68,7 +68,10 @@ Every day `rebuild.yml` checks on both architectures whether a rebuild of the
 last release would update anything: a Debian or Samba package, the Debian base
 image or the SADM agent. Only then is the release rebuilt under the same tags;
 the summary of the run lists the updates. `latest` therefore moves with a
-release and with such a rebuild, never with a push to main. Started by hand
+release and with such a rebuild, never with a push to main. The daily start comes
+from `rebuild.yml` in
+[renovate-config](https://github.com/stefgo/renovate-config#rebuilding-images),
+because GitHub disables schedules in a quiet repository. Started by hand
 with `force`, the workflow rebuilds without checking. The check also runs
 locally:
 
