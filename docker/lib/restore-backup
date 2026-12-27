@@ -1,0 +1,291 @@
+#!/usr/bin/python3
+"""Checks and restores an archive of the backup command.
+
+  restore-backup check <archive>   check it, print the other domain controllers
+  restore-backup apply <archive>   restore it into the empty volumes
+
+Called by entrypoint.sh, on behalf of "./init.sh restore". The files go back
+to where they were, so the domain controller keeps its name and identity.
+"samba-tool domain backup restore" would create a new one with a new name
+instead, while this image takes the name of the host.
+
+Reports go to stderr; stdout of "check" is for init.sh.
+"""
+
+import hashlib
+import os
+import re
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+import ldb
+from samba.auth import system_session
+from samba.dcerpc import dnsp
+from samba.ndr import ndr_unpack
+from samba.ntacls import backup_restore
+from samba.param import LoadParm
+from samba.provision import SYSVOL_ACL
+from samba.samdb import SamDB
+from samba.upgradehelpers import update_krbtgt_account_password
+
+STATE = "/var/lib/samba"
+SMB_CONF = "/etc/samba/smb.conf"
+# Where the folders of the archive belong
+LIVE = {"private": STATE + "/private", "state": STATE, "etc": "/etc/samba"}
+SYSVOL_TAR = "sysvol.tar.gz"
+MARKERS = ["sidForRestore", "backupRename", "backupDate", "backupType"]
+
+
+def say(text):
+    print("samba-ad: " + text, file=sys.stderr, flush=True)
+
+
+def fail(text, *hints):
+    say("ERROR: " + text)
+    for hint in hints:
+        print("       " + hint, file=sys.stderr)
+    sys.exit(1)
+
+
+def extract(archive, folders, other):
+    """Unpacks the archive: its folders to where the dict folders says,
+    everything else into the folder other. Compares the checksums."""
+
+    def target(name):
+        top, _, rest = name.partition("/")
+        if top in folders and rest:
+            return os.path.join(folders[top], rest)
+        return os.path.join(other, name)
+
+    try:
+        with tarfile.open(archive) as tar:
+            for member in tar:
+                if member.name.startswith("/") or ".." in member.name.split("/"):
+                    fail(f"The archive contains the unsafe path {member.name}.")
+                path = target(member.name)
+                member.name = path.lstrip("/")
+                tar.extract(member, "/", filter="fully_trusted")
+        with open(os.path.join(other, "SHA256SUM")) as sums:
+            for line in sums:
+                expected, name = line.rstrip("\n").split("  ", 1)
+                with open(target(name), "rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() != expected:
+                        fail(f"The archive is damaged: wrong checksum of {name}.")
+        for name in ("private/sam.ldb", "private/secrets.ldb", "etc/smb.conf", SYSVOL_TAR):
+            if not os.path.isfile(target(name)):
+                fail(f"The archive is incomplete: {name} is missing.")
+    except (OSError, EOFError, ValueError, tarfile.TarError) as e:
+        fail("The archive cannot be read, it is damaged or not from the backup command.", str(e))
+
+
+def open_db(path, smb_conf):
+    lp = LoadParm()
+    lp.load(smb_conf)
+    return SamDB(url=path, session_info=system_session(), lp=lp,
+                 flags=ldb.FLG_DONT_CREATE_DB), lp
+
+
+def markers(db):
+    return db.search("@SAMBA_DSDB", ldb.SCOPE_BASE, attrs=MARKERS)[0]
+
+
+def domain_controllers(db):
+    """name -> DNS name of every domain controller in the directory"""
+    return {str(m["cn"][0]).upper(): str(m.get("dNSHostName", idx=0) or "")
+            for m in db.search("CN=Sites," + str(db.get_config_basedn()),
+                               expression="(&(objectClass=server)(serverReference=*))",
+                               attrs=["cn", "dNSHostName"])}
+
+
+def addresses(db, dns_name):
+    """The IPv4 addresses of a host in the domain's own zone"""
+    host, _, zone = dns_name.lower().partition(".")
+    if not zone:
+        return set()
+    try:
+        node = db.search(f"DC={host},DC={zone},CN=MicrosoftDNS,DC=DomainDnsZones,{db.domain_dn()}",
+                         ldb.SCOPE_BASE, attrs=["dnsRecord"])[0]
+    except ldb.LdbError:
+        return set()
+    records = [ndr_unpack(dnsp.DnssrvRpcRecord, r) for r in node.get("dnsRecord", [])]
+    return {r.data for r in records if r.wType == dnsp.DNS_TYPE_A}
+
+
+def answers(address, domain_dn):
+    """Whether a domain controller of this domain answers on the address"""
+    try:
+        socket.create_connection((address, 389), timeout=3).close()
+    except OSError:
+        return False
+    try:
+        root = SamDB(url="ldap://" + address, lp=LoadParm()).search(
+            "", ldb.SCOPE_BASE, attrs=["defaultNamingContext"])[0]
+        return str(root["defaultNamingContext"][0]).lower() == domain_dn.lower()
+    except Exception:
+        # Something listens on the LDAP port; better safe than sorry
+        return True
+
+
+def version(text):
+    return tuple(int(n) for n in re.findall(r"\d+", text)[:3])
+
+
+def check(archive):
+    with tempfile.TemporaryDirectory() as tmp:
+        extract(archive, {}, tmp)
+        db, _ = open_db(tmp + "/private/sam.ldb", tmp + "/etc/smb.conf")
+
+        found = markers(db)
+        if str(found.get("backupType", idx=0)) != "offline":
+            fail("The archive is not from the backup command of this image.",
+                 "Only archives of 'samba-tool domain backup offline' can be restored.")
+        with open(tmp + "/backup.txt") as f:
+            made_with = re.search(r"version: .*?(\d+\.\d+\.\d+)", f.read())
+        image = subprocess.run(["samba", "-V"], capture_output=True, text=True, check=True).stdout
+        if made_with and version(made_with[1]) > version(image):
+            fail(f"The archive is from Samba {made_with[1]}, this image has {image.split()[1]}.",
+                 "An older Samba cannot read a newer database. Use a newer image.")
+
+        realm = db.domain_dns_name().upper()
+        if realm != os.environ["REALM"]:
+            fail(f"The archive is of the domain {realm}, but SAMBA_REALM is {os.environ['REALM']}.",
+                 "Correct SAMBA_REALM in .env, or choose another archive.")
+        workgroup = str(db.search(f"CN=Partitions,{db.get_config_basedn()}",
+                                  expression=f"(nCName={db.domain_dn()})",
+                                  attrs=["nETBIOSName"])[0]["nETBIOSName"][0])
+        if workgroup.upper() != os.environ["SAMBA_WORKGROUP"]:
+            fail(f"The NetBIOS name of the domain is {workgroup}, but SAMBA_WORKGROUP is"
+                 f" {os.environ['SAMBA_WORKGROUP']}.", "Set SAMBA_WORKGROUP in .env.")
+
+        server = ldb.Dn(db, db.get_dsServiceName()).parent()
+        name = str(server.get_rdn_value()).upper()
+        if name != os.environ["NETBIOS_NAME"]:
+            fail(f"The archive is of the domain controller {name}, but this host is called"
+                 f" {os.environ['NETBIOS_NAME']}.",
+                 f"Rename the host to {name.lower()}, or restore an archive of this host.")
+
+        controllers = domain_controllers(db)
+        here = set(os.environ["HOST_ADDRESSES"].split())
+        reachable = {}
+        for controller, dns_name in controllers.items():
+            for address in sorted(addresses(db, dns_name) - here):
+                reachable[address] = controller
+        peer = os.environ.get("SAMBA_PEER_SERVER", "")
+        if peer and peer not in here:
+            reachable.setdefault(peer, "SAMBA_PEER_SERVER")
+        for address, controller in reachable.items():
+            if answers(address, str(db.domain_dn())):
+                fail(f"The domain controller {controller} ({address}) is running.",
+                     "Restoring an older state next to it would break the replication for good.",
+                     "Set this host up from it with ./init.sh join. Only if the whole domain has",
+                     "to go back to the archive, shut down every other domain controller first.")
+
+        say("The archive is complete:")
+        for label, value in (("Domain controller", name), ("Domain", realm),
+                             ("Made", str(found["backupDate"][0])),
+                             ("Samba", made_with[1] if made_with else "unknown")):
+            print(f"  {label:<18} {value}", file=sys.stderr)
+        others = sorted(set(controllers) - {name})
+        print("  Other controllers  " + (", ".join(others) or "none"), file=sys.stderr)
+        for other in others:
+            print(other)
+
+
+def skip_used_rids(db):
+    """Accounts created after the backup had SIDs that would be handed out
+    again, and with them the rights the old accounts still have on member
+    computers. So numbers (RIDs) that may have been used are skipped."""
+    me = ldb.Dn(db, db.get_dsServiceName())
+    manager = db.search(f"CN=RID Manager$,CN=System,{db.domain_dn()}", ldb.SCOPE_BASE,
+                        attrs=["fSMORoleOwner", "rIDAvailablePool"])[0]
+    is_master = ldb.Dn(db, str(manager["fSMORoleOwner"][0])) == me
+
+    db.transaction_start()
+    try:
+        # The pools given to any domain controller since the backup. The lower
+        # half of the value is the first free RID. 5000 are ten pools; more
+        # would leave the ranges some members map RIDs to (idmap_rid).
+        message = ldb.Message(manager.dn)
+        message["rIDAvailablePool"] = ldb.MessageElement(
+            str(int(str(manager["rIDAvailablePool"][0])) + 5000), ldb.FLAG_MOD_REPLACE,
+            "rIDAvailablePool")
+        db.modify(message, controls=["relax:0"])
+
+        # The rest of this one's own pools
+        computer = db.search(db.domain_dn(), ldb.SCOPE_SUBTREE,
+                             expression=f"(sAMAccountName={os.environ['NETBIOS_NAME']}$)",
+                             attrs=["rIDSetReferences"])[0]
+        if "rIDSetReferences" in computer:
+            rid_set = db.search(str(computer["rIDSetReferences"][0]), ldb.SCOPE_BASE,
+                                attrs=["rIDAllocationPool", "rIDPreviousAllocationPool"])[0]
+            last = max(int(str(rid_set.get(a, idx=0) or 0)) >> 32
+                       for a in ("rIDAllocationPool", "rIDPreviousAllocationPool"))
+            # Only the RID master gets a new pool here. Another one gets it when
+            # the lost master is removed; until then it creates no accounts.
+            while db.allocate_rid() < (last + 1 if is_master else last):
+                pass
+    except BaseException:
+        db.transaction_cancel()
+        raise
+    db.transaction_commit()
+
+
+def apply(archive):
+    os.umask(0o022)
+    # The archive has no modes of folders. BIND, which is not root, reads
+    # private/krb5.conf; without it, it refuses every signed DNS update.
+    os.makedirs(LIVE["private"] + "/sam.ldb.d", exist_ok=True)
+    os.chmod(LIVE["private"] + "/sam.ldb.d", 0o700)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        say("Unpacking the archive")
+        extract(archive, LIVE, tmp)
+        # The settings of .env, like at every start
+        subprocess.run(["/usr/local/lib/samba-ad/render-template", "smb.conf.j2", SMB_CONF],
+                       check=True)
+        db, lp = open_db(LIVE["private"] + "/sam.ldb", SMB_CONF)
+
+        say("Renewing the Kerberos key of the domain")
+        # Twice: the previous key stays valid
+        update_krbtgt_account_password(db)
+        update_krbtgt_account_password(db)
+
+        say("Restoring the sysvol")
+        sysvol = lp.get("path", "sysvol")
+        os.makedirs(sysvol, exist_ok=True)
+        backup_restore(os.path.join(tmp, SYSVOL_TAR), sysvol, db, SMB_CONF)
+        # The archive has the ACLs of everything below the sysvol, not its own
+        subprocess.run(["samba-tool", "ntacl", "set", SYSVOL_ACL, sysvol], check=True)
+
+    say("Creating the DNS store of BIND")
+    subprocess.run(["samba_upgradedns", "--dns-backend=BIND9_DLZ"], check=True)
+
+    say("Checking the directory database")
+    if subprocess.run(["samba-tool", "dbcheck", "--cross-ncs"]).returncode != 0:
+        say("WARNING: The check found errors, see above. They were in the backup already, or")
+        print("       name a lost domain controller. Repair them once Samba runs:\n"
+              "       docker compose exec samba-dc samba-tool dbcheck --cross-ncs --fix",
+              file=sys.stderr)
+
+    # After the check, which wants a free number
+    say("Skipping the account numbers that may have been used since the backup")
+    skip_used_rids(db)
+
+    # Last: Samba does not start from a database that has them
+    found = markers(db)
+    message = ldb.Message(ldb.Dn(db, "@SAMBA_DSDB"))
+    for marker in MARKERS:
+        if marker in found:
+            message[marker] = ldb.MessageElement([], ldb.FLAG_MOD_DELETE, marker)
+    db.modify(message)
+
+
+if len(sys.argv) != 3 or sys.argv[1] not in ("check", "apply"):
+    print(__doc__.strip(), file=sys.stderr)
+    sys.exit(2)
+if not os.path.isfile(sys.argv[2]):
+    fail(f"There is no archive {sys.argv[2].lstrip('/')}.")
+{"check": check, "apply": apply}[sys.argv[1]](sys.argv[2])

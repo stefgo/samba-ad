@@ -61,7 +61,7 @@ The name of the domain controller is the host name of the host.
 | `tls/` | [Own certificate](tls.md#own-certificate) |
 | `letsencrypt/` | Account and certificates of Let's Encrypt, written by the container |
 | `sadm-config.yaml` | Further settings of the [SADM agent](sadm-agent.md) |
-| `backup/` | Archives of the [backup](operation.md#backup) |
+| `backup/` | Archives of the [backup](operation.md#backup), readable for root only |
 
 ## Own Samba settings
 

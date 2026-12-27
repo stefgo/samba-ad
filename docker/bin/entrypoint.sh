@@ -7,6 +7,10 @@
 #                           (the default)
 #   provision               Create a new domain (called by init.sh)
 #   join                    Join an existing domain (called by init.sh)
+#   check-restore <archive> Check an archive of the backup command and whether
+#                           it fits this host; changes nothing, prints the
+#                           other domain controllers (called by init.sh)
+#   restore <archive>       Restore the archive (called by init.sh)
 #   check provision|join|start [--ports]
 #                           Check the settings and show them; changes nothing
 #   version                 Show the versions of the components
@@ -198,6 +202,30 @@ initialize() {
   info "The domain controller is set up. Start it with: docker compose up -d"
 }
 
+# restore_backup check|apply <archive>
+restore_backup() {
+  check_settings start
+  # What restore-backup needs beyond the settings. Samba's own certificate is
+  # in the archive, write_configs handles one from tls/ at the next start.
+  HOST_ADDRESSES=$(host_addresses | sed 's|/.*||' | tr '\n' ' ')
+  TLS_SOURCE=none
+  export HOST_ADDRESSES TLS_SOURCE
+  /usr/local/lib/samba-ad/restore-backup "$@"
+}
+
+restore() {
+  if is_provisioned; then
+    fail "This domain controller is set up already." \
+      "./init.sh deletes the volumes before it restores an archive."
+  fi
+  # A volume that is restored in part must not be started
+  if ! restore_backup apply "$1"; then
+    find /var/lib/samba /etc/samba -mindepth 1 -delete
+    fail "The archive could not be restored (see above). The volumes are empty."
+  fi
+  info "The domain controller is restored. Start it with: docker compose up -d"
+}
+
 command=${1:-start}
 case "$command" in
   start)
@@ -207,6 +235,16 @@ case "$command" in
   provision|join)
     load_settings
     initialize "$command"
+    ;;
+  check-restore)
+    load_settings
+    # stdout is for init.sh
+    summary >&2
+    restore_backup check "${2:?usage: check-restore <archive>}"
+    ;;
+  restore)
+    load_settings
+    restore "${2:?usage: restore <archive>}"
     ;;
   check)
     load_settings

@@ -41,7 +41,8 @@ tests/smoke-test.sh ghcr.io/stefgo/samba-ad:latest
 
 The smoke test provisions `SMOKE.TEST` in a Docker network of its own,
 starts the domain controller, waits for the health check and runs
-`diagnose`, Kerberos, LDAP and a backup. It removes everything afterwards;
+`diagnose`, Kerberos, LDAP, and a backup that is restored into empty volumes.
+It removes everything afterwards;
 `KEEP=1` keeps the container for a closer look.
 
 The documentation:

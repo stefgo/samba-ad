@@ -1,10 +1,12 @@
 #!/bin/bash
 #
-# Sets up this domain controller: a new domain (provision) or a further
-# domain controller of an existing one (join). Deletes an existing
-# installation of this host first, after asking.
+# Sets up this domain controller: a new domain (provision), a further domain
+# controller of an existing one (join), or the last one again from an archive
+# of the backup command (restore). Deletes an existing installation of this
+# host first, after asking.
 #
 #   ./init.sh provision|join
+#   ./init.sh restore backup/samba-backup-<date>.tar.bz2
 #
 # The settings come from .env. For unattended runs, the password of the
 # domain administrator can be passed in ADMIN_PASSWORD.
@@ -20,10 +22,13 @@ VOLUMES=(samba-dc-etc samba-dc-lib)
 usage() {
   cat <<EOF
 Usage: $0 provision|join
+       $0 restore backup/samba-backup-<date>.tar.bz2
 
   provision  Create a new domain with this host as its first domain controller
   join       Add this host as domain controller to an existing domain
              (SAMBA_PEER_SERVER in .env)
+  restore    Restore the domain from an archive of the backup command. Only
+             if no domain controller is left; otherwise use join.
 
 A domain controller that is set up already is started with "docker compose up -d".
 EOF
@@ -64,9 +69,33 @@ password_ok() {
   [ $classes -ge 3 ]
 }
 
+# After a restore: how to remove the domain controllers that are lost
+lost_controllers() {
+  [ -n "${LOST:-}" ] || return 0
+  local name
+  echo
+  echo "The directory still lists the lost domain controllers. Remove them as soon"
+  echo "as this one runs. It takes over their roles; until then it may be unable to"
+  echo "create accounts. Afterwards, set them up anew, one after the other, with"
+  echo "'./init.sh join' on their hosts."
+  echo
+  for name in $LOST; do
+    echo "  docker compose exec $SERVICE samba-tool domain demote --remove-other-dead-server=$name"
+  done
+}
+
 ACTION=${1:-}
 case "$ACTION" in
   provision|join) ;;
+  restore)
+    [ -n "${2:-}" ] || { usage; exit 1; }
+    # Only root can read backup/, so the container looks for the archive
+    ARCHIVE_NAME=${2##*/}
+    case "$2" in
+      "backup/$ARCHIVE_NAME"|"./backup/$ARCHIVE_NAME"|"$PWD/backup/$ARCHIVE_NAME"|"$ARCHIVE_NAME") ;;
+      *) die "The archive must be in $PWD/backup." "Copy it there first." ;;
+    esac
+    ;;
   *) usage; exit 1 ;;
 esac
 
@@ -114,17 +143,47 @@ for VOLUME in "${VOLUMES[@]}"; do
 done
 RUNNING=$(docker ps -q -f "name=^${SERVICE}\$")
 CHECK=(check "$ACTION")
+if [ "$ACTION" == restore ]; then
+  CHECK=(check start)
+fi
 # The ports are still held by the running domain controller, which is
 # stopped below
 if [ -z "$RUNNING" ]; then
   CHECK+=(--ports)
 fi
-docker compose run --rm --no-deps -T "$SERVICE" "${CHECK[@]}" ||
+docker compose run --rm --no-deps -T "$SERVICE" "${CHECK[@]}" </dev/null ||
   die "The settings are not usable - see the message above." "Nothing has been changed."
+
+LOST=
+if [ "$ACTION" == restore ]; then
+  step "Checking the archive"
+  LOST=$(docker compose run --rm --no-deps -T "$SERVICE" check-restore "/backup/$ARCHIVE_NAME" </dev/null) || {
+    # 127: command not found
+    if [ $? -eq 127 ]; then
+      die "The image is older than this script and cannot restore archives." "Nothing has been changed." \
+        "Update the image, or check SAMBA_IMAGE_TAG in .env."
+    fi
+    die "The archive cannot be restored - see the message above." "Nothing has been changed."
+  }
+  LOST=$(tr '\n' ' ' <<< "$LOST")
+  LOST=${LOST% }
+fi
 
 echo
 if [ "$ACTION" == provision ]; then
   echo "This creates a NEW domain with the settings above."
+elif [ "$ACTION" == restore ]; then
+  echo "This restores the domain to the state of the archive. Later changes are"
+  echo "lost, and every user has to log on again."
+  if [ -n "$LOST" ]; then
+    echo
+    echo "WARNING: The domain had more domain controllers: $LOST"
+    echo "         None of them answers. If one still exists, do NOT continue: it"
+    echo "         must never run again next to the restored one. Set this host up"
+    echo "         from it with '$0 join' instead."
+    yes_no "Are all of them lost or shut down for good?" n ||
+      { echo "Aborted. Nothing has been changed."; exit 1; }
+  fi
 else
   echo "This adds this host as domain controller to the EXISTING domain above."
 fi
@@ -142,9 +201,13 @@ if [ ${#EXISTING[@]} -gt 0 ] && yes_no "Save the existing volumes to backup/ fir
   SAVE=yes
 fi
 
-step "Password of the domain administrator"
+if [ "$ACTION" != restore ]; then
+  step "Password of the domain administrator"
+fi
 
-if [ -n "${ADMIN_PASSWORD:-}" ]; then
+if [ "$ACTION" == restore ]; then
+  ADMIN_PASSWORD=
+elif [ -n "${ADMIN_PASSWORD:-}" ]; then
   echo "Using the password from the ADMIN_PASSWORD environment variable."
 elif [ "$ACTION" == provision ]; then
   echo "Choose the password of the account 'Administrator' of the new domain."
@@ -180,6 +243,13 @@ if [ "$SAVE" == yes ]; then
   # Stopped, so that the databases are consistent
   docker compose stop
   mkdir -p backup
+  # The archives contain the password hashes of all accounts. Those of
+  # earlier versions were readable for everyone.
+  # shellcheck disable=SC2016 # expanded in the container
+  SAVE_VOLUMES='umask 077; chmod 700 /backup
+    find /backup -maxdepth 1 -type f \( -name "samba-backup-*.tar.bz2" -o -name "volumes-*.tar.gz" \) \
+      -exec chmod 600 {} +
+    exec tar "$@"'
   ARCHIVE=backup/volumes-$(date +%Y%m%d-%H%M%S).tar.gz
   MOUNTS=()
   for VOLUME in "${EXISTING[@]}"; do
@@ -187,7 +257,7 @@ if [ "$SAVE" == yes ]; then
   done
   # Reading security.* xattrs (NT ACLs) needs SYS_ADMIN
   docker run --rm --cap-add SYS_ADMIN "${MOUNTS[@]}" -v "$PWD/backup:/backup" \
-    --entrypoint tar "$IMAGE" --xattrs --xattrs-include='*' --warning=no-file-ignored -czf "/$ARCHIVE" -C /volumes . ||
+    --entrypoint sh "$IMAGE" -c "$SAVE_VOLUMES" sh --xattrs --xattrs-include='*' --warning=no-file-ignored -czf "/$ARCHIVE" -C /volumes . ||
     die "The volumes could not be saved. Nothing has been deleted." \
       "Start the domain controller again with: docker compose up -d"
   echo "Saved to $ARCHIVE"
@@ -196,17 +266,24 @@ fi
 step "Removing the old installation"
 docker compose down -v
 
-step "Running 'samba-tool domain $ACTION' - this can take a few minutes"
-# ADMIN_PASSWORD is passed by name only, so it does not show up in the
-# process list
-if ! docker compose run --rm --no-deps -e ADMIN_PASSWORD "$SERVICE" "$ACTION"; then
-  HINTS=("The output above shows the cause. Fix it and run '$0 $ACTION' again;"
-    "the volumes are incomplete until then.")
-  if [ "$ACTION" == join ]; then
-    HINTS+=("Common causes: wrong password, or the time of the hosts differs.")
+if [ "$ACTION" == restore ]; then
+  step "Restoring $ARCHIVE_NAME - this can take a few minutes"
+  docker compose run --rm --no-deps -T "$SERVICE" restore "/backup/$ARCHIVE_NAME" </dev/null ||
+    die "The restore failed." "The output above shows the cause. The volumes are empty now; the archive" \
+      "is unchanged." "See https://stefgo.github.io/samba-ad/troubleshooting/"
+else
+  step "Running 'samba-tool domain $ACTION' - this can take a few minutes"
+  # ADMIN_PASSWORD is passed by name only, so it does not show up in the
+  # process list
+  if ! docker compose run --rm --no-deps -e ADMIN_PASSWORD "$SERVICE" "$ACTION"; then
+    HINTS=("The output above shows the cause. Fix it and run '$0 $ACTION' again;"
+      "the volumes are incomplete until then.")
+    if [ "$ACTION" == join ]; then
+      HINTS+=("Common causes: wrong password, or the time of the hosts differs.")
+    fi
+    HINTS+=("See https://stefgo.github.io/samba-ad/troubleshooting/")
+    die "The setup failed." "${HINTS[@]}"
   fi
-  HINTS+=("See https://stefgo.github.io/samba-ad/troubleshooting/")
-  die "The setup failed." "${HINTS[@]}"
 fi
 unset ADMIN_PASSWORD
 
@@ -214,6 +291,7 @@ step "Domain controller set up"
 
 if ! yes_no "Start it now?" y; then
   echo "Start it with: docker compose up -d"
+  lost_controllers
   exit 0
 fi
 docker compose up -d
@@ -240,6 +318,9 @@ Next steps for a joined domain controller:
   missing group policy folders: docker compose exec $SERVICE restore-gpo-folders
 - See https://stefgo.github.io/samba-ad/installation/#after-a-join
 EOF
+elif [ "$ACTION" == restore ]; then
+  lost_controllers
+  echo "Next: https://stefgo.github.io/samba-ad/operation/#after-a-restore"
 else
   echo "Next: https://stefgo.github.io/samba-ad/installation/#after-the-setup"
 fi

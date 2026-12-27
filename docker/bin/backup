@@ -2,7 +2,8 @@
 #
 # Backs up the domain database, the sysvol and the configuration of this DC
 # with "samba-tool domain backup offline", while it is running. The archive
-# lands in /backup, which compose.yaml maps to ./backup on the host.
+# lands in /backup, which compose.yaml maps to ./backup on the host. Only root
+# can read the archives, they contain the password hashes of all accounts.
 #
 #   docker compose exec samba-dc backup [--keep <n>]
 #
@@ -23,6 +24,12 @@ case "${1:-}" in
 esac
 
 [ -d "$TARGET" ] || { echo "ERROR: $TARGET is not mounted; see compose.yaml." >&2; exit 1; }
+
+# Archives of earlier versions of this command were readable for everyone
+umask 077
+chmod 700 "$TARGET"
+find "$TARGET" -maxdepth 1 -type f \( -name 'samba-backup-*.tar.bz2' -o -name 'volumes-*.tar.gz' \) \
+  -exec chmod 600 {} +
 
 # Lists every file it adds; only the result matters here
 samba-tool domain backup offline --targetdir="$TARGET" 2>&1 | grep -vE '^ +(adding|skipping) '

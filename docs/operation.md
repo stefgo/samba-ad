@@ -72,8 +72,15 @@ the host:
 30 2 * * * cd /path/to/samba-ad && docker compose exec -T samba-dc backup --keep 7
 ```
 
-Copy the archives to another machine: they contain the password hashes of
-all accounts.
+The archives contain the password hashes of all accounts: whoever has one,
+has the domain. Only root can read them, `backup` and `init.sh` set
+`backup/` to `0700` and the archives in it to `0600`, older ones included.
+
+- **Copy them to another machine**, as root, and protect the copies the same
+  way. They are not encrypted.
+- **Save these files next to `compose.yaml` as well**, the archive does not
+  contain them: `.env`, `acme.env`, `tls/`, `letsencrypt/` and
+  `sadm-config.yaml`.
 
 ## Restore
 
@@ -108,12 +115,57 @@ docker compose up -d
     running confuses replication for good (USN rollback). With further
     domain controllers, take the first way.
 
-**Every domain controller, from a `backup` archive.**
-`samba-tool domain backup restore` creates a new first domain controller
-with a new name from the archive; the others are joined again afterwards.
-Follow
-[Back up and Restoring a Samba AD DC](https://wiki.samba.org/index.php/Back_up_and_Restoring_a_Samba_AD_DC)
-in the Samba wiki.
+**Every domain controller, or the only one, from a `backup` archive.** See
+the next section.
+
+## Restore a backup archive
+
+Only if no domain controller is left. The archive brings back the domain
+controller it was made on, with its name and identity:
+
+1. Use a host with the **same host name** and, if possible, the same address
+   as the domain controller of the archive. Install Docker and clone this
+   repository, or use the existing folder.
+2. Put `.env` and the other saved files next to `compose.yaml`, and the
+   archive into `backup/`.
+3. Make sure that every other domain controller of the domain is shut down
+   and stays so.
+4. Restore the archive, and answer the questions:
+
+    ```sh
+    sudo ./init.sh restore backup/samba-backup-<date>.tar.bz2
+    ```
+
+Before it deletes anything, `init.sh` checks that the archive is complete, that
+domain and host name match, that it is not from a newer Samba, and that none
+of the other domain controllers in the archive answers. If one does, it stops:
+an older state next to a running domain controller would break the replication
+for good. A domain controller that was joined after the backup is not in the
+archive; only you know of it.
+
+### After a restore
+
+- **Check it:** `docker compose exec samba-dc diagnose`. With lost domain
+  controllers, it reports replication errors until they are removed.
+- **Remove the lost domain controllers.** `init.sh` prints the command for
+  each of them. The restored one takes over their roles; until then it may be
+  unable to create accounts.
+
+    ```sh
+    docker compose exec samba-dc samba-tool domain demote --remove-other-dead-server=DC2
+    ```
+
+- **Then join them again**, one after the other, with `./init.sh join` on
+  their hosts.
+- **Changes since the backup are lost**, e.g. new accounts and passwords.
+  Everybody has to log on again, as the Kerberos key of the domain is renewed.
+  A computer that changed its password since then has to join the domain anew.
+- New accounts continue with higher RIDs: up to ten pools (5000 numbers) are
+  skipped, so that nobody gets the SID of an account that was lost.
+
+`samba-tool domain backup restore`, Samba's own command, does not fit this
+image: it creates a domain controller with a new name, while the image uses
+the name of the host.
 
 ## Missing group policy folders
 
