@@ -53,8 +53,9 @@ jobs:
         with:
           packages: samba-ad
           use-regex: true
-          delete-tags: '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?-\d{8}-\d{4}$'
-          exclude-tags: '^(latest|main|\d+\.\d+(\.\d+)?)$'
+          # The action refuses patterns with nested quantifiers
+          delete-tags: '^\d+\.\d+\.\d+.*-\d{8}-\d{4}$'
+          exclude-tags: '^latest$|^main$|^\d+\.\d+$|^\d+\.\d+\.\d+$'
           older-than: 90 days
           keep-n-tagged: 10
           validate: true
