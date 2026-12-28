@@ -268,6 +268,15 @@ docker compose down -v
 
 if [ "$ACTION" == restore ]; then
   step "Restoring $ARCHIVE_NAME - this can take a few minutes"
+# Compose leaves volumes alone that it did not create, e.g. those of a restored
+# volume archive
+for VOLUME in "${VOLUMES[@]}"; do
+  if docker volume inspect "$VOLUME" >/dev/null 2>&1; then
+    docker volume rm "$VOLUME" >/dev/null ||
+      die "The volume $VOLUME could not be deleted - see the message above." \
+        "Does another container use it? docker ps -a --filter volume=$VOLUME"
+  fi
+done
   docker compose run --rm --no-deps -T "$SERVICE" restore "/backup/$ARCHIVE_NAME" </dev/null ||
     die "The restore failed." "The output above shows the cause. The volumes are empty now; the archive" \
       "is unchanged." "See https://stefgo.github.io/samba-ad/troubleshooting/"

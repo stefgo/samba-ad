@@ -97,10 +97,11 @@ docker compose exec samba-dc samba-tool domain demote --remove-other-dead-server
 
 **The only domain controller, from a volume archive.** `init.sh` offers to
 save the volumes before it deletes them (`backup/volumes-<date>.tar.gz`). To
-go back to such an archive on the same host:
+go back to such an archive on the same host (this deletes the present volumes):
 
 ```sh
-docker compose down -v
+docker compose down
+docker volume rm -f samba-dc-etc samba-dc-lib
 docker volume create samba-dc-etc
 docker volume create samba-dc-lib
 docker run --rm --cap-add SYS_ADMIN --entrypoint tar \
