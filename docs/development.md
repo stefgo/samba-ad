@@ -61,7 +61,8 @@ until the smoke test passed on both architectures.
 | Tag | Content |
 |---|---|
 | `latest` | The last release |
-| `X.Y.Z`, `X.Y` | A release; use it to pin or roll back |
+| `X.Y.Z`, `X.Y` | A release; moves with every rebuild of it |
+| `X.Y.Z-<date>-<time>` | One build of a release (UTC), never moves; use it to [roll back](operation.md#roll-back) |
 | `main` | The main branch, built on every change below `docker/` or `tests/` |
 | `sha-<commit>` | One commit of main |
 
@@ -80,7 +81,8 @@ locally:
 .github/scripts/check-updates.sh ghcr.io/stefgo/samba-ad:latest
 ```
 
-A nightly job prunes untagged and old `sha-*` images.
+A nightly job prunes untagged and old `sha-*` images. Of the builds of the releases it
+keeps those of the last 90 days and the ten newest before that.
 
 The SADM agent comes from `ghcr.io/stefgo/sadm-client:main`
 (`SADM_CLIENT_TAG` in the Dockerfile); pin it to a release tag once

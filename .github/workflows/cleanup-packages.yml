@@ -35,12 +35,29 @@ jobs:
           delete-untagged: true
           keep-n-tagged: 10
           # latest is the last release, main the rolling image; the version
-          # tags keep every release pullable
+          # tags keep every release pullable. *.*.* covers the fixed tags of the
+          # builds as well, the next step prunes those.
           exclude-tags: latest,main,*.*.*,*.*
           delete-ghost-images: true
           delete-partial-images: true
           validate: true
           # Manual runs default to a dry run; the schedule passes no input
+          dry-run: ${{ inputs.dry_run || false }}
+
+      # The builds of a release, 1.1.0-20270104-0949 (build.yml): all of the last
+      # 90 days, and the ten newest before that, so that there is a way back
+      # after a long time without an update, too. An image that still has another
+      # tag of a release is left alone.
+      - name: Delete old builds of the releases
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          packages: samba-ad
+          use-regex: true
+          delete-tags: '^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?-\d{8}-\d{4}$'
+          exclude-tags: '^(latest|main|\d+\.\d+(\.\d+)?)$'
+          older-than: 90 days
+          keep-n-tagged: 10
+          validate: true
           dry-run: ${{ inputs.dry_run || false }}
 
       - uses: docker/login-action@v4

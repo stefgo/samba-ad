@@ -49,12 +49,31 @@ docker compose exec samba-dc diagnose
   `diagnose` reports no failed check on the first.
 - **Back up first** (`backup`). A newer Samba may upgrade the database; going
   back to an older image is then not possible.
-- **Release lines:** `SAMBA_IMAGE_TAG=1.2` in `.env` stays on the 1.2 line,
-  which still gets the package updates. `X.Y.Z` pins one release.
-  The changes of each release are in the
+- **Release lines:** `SAMBA_IMAGE_TAG=1.2` in `.env` stays on the 1.2 line. Only
+  the last release gets package updates, 1.2 therefore none once 1.3 is out.
+  `1.2.0` moves with the updates as well. The changes of each release are in the
   [releases](https://github.com/stefgo/samba-ad/releases).
 - An unattended update tool (e.g. Watchtower) would update every domain
   controller at the same moment; leave domain controllers out of it.
+
+### Roll back
+
+Every build of a release keeps a tag of its own with the time it was built (UTC),
+e.g. `1.1.0-20270104-0949`. To go back to the one before a bad update:
+
+1. Find it in the
+   [list of the images](https://github.com/stefgo/samba-ad/pkgs/container/samba-ad/versions):
+   the newest is the one `latest` names, take the next older one.
+2. Set it in `.env`, e.g. `SAMBA_IMAGE_TAG=1.1.0-20270104-0949`.
+3. `docker compose up -d`, then `docker compose exec samba-dc diagnose`.
+
+Remove the line from `.env` again once a newer image works; until then this
+domain controller gets no updates. The builds of the last 90 days are kept, and the
+ten newest before that. Releases before 1.1.0 have no such tags.
+
+If the newer Samba has already upgraded the database, the older image does not
+start on it. Then [restore](#restore) the domain controller, or join it anew if
+there are others.
 
 ## Backup
 
