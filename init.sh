@@ -249,7 +249,10 @@ if [ "$SAVE" == yes ]; then
   SAVE_VOLUMES='umask 077; chmod 700 /backup
     find /backup -maxdepth 1 -type f \( -name "samba-backup-*.tar.bz2" -o -name "volumes-*.tar.gz" \) \
       -exec chmod 600 {} +
-    exec tar "$@"'
+    rm -f /backup/INCOMPLETE-volumes-*
+    archive=$1 part=/backup/INCOMPLETE-${1##*/}
+    shift
+    tar -czf "$part" "$@" && mv "$part" "$archive" || { rm -f "$part"; exit 1; }'
   ARCHIVE=backup/volumes-$(date +%Y%m%d-%H%M%S).tar.gz
   MOUNTS=()
   for VOLUME in "${EXISTING[@]}"; do
@@ -257,7 +260,7 @@ if [ "$SAVE" == yes ]; then
   done
   # Reading security.* xattrs (NT ACLs) needs SYS_ADMIN
   docker run --rm --cap-add SYS_ADMIN "${MOUNTS[@]}" -v "$PWD/backup:/backup" \
-    --entrypoint sh "$IMAGE" -c "$SAVE_VOLUMES" sh --xattrs --xattrs-include='*' --warning=no-file-ignored -czf "/$ARCHIVE" -C /volumes . ||
+    --entrypoint sh "$IMAGE" -c "$SAVE_VOLUMES" sh "/$ARCHIVE" --xattrs --xattrs-include='*' --warning=no-file-ignored -C /volumes . ||
     die "The volumes could not be saved. Nothing has been deleted." \
       "Start the domain controller again with: docker compose up -d"
   echo "Saved to $ARCHIVE"
@@ -265,9 +268,6 @@ fi
 
 step "Removing the old installation"
 docker compose down -v
-
-if [ "$ACTION" == restore ]; then
-  step "Restoring $ARCHIVE_NAME - this can take a few minutes"
 # Compose leaves volumes alone that it did not create, e.g. those of a restored
 # volume archive
 for VOLUME in "${VOLUMES[@]}"; do
@@ -277,6 +277,9 @@ for VOLUME in "${VOLUMES[@]}"; do
         "Does another container use it? docker ps -a --filter volume=$VOLUME"
   fi
 done
+
+if [ "$ACTION" == restore ]; then
+  step "Restoring $ARCHIVE_NAME - this can take a few minutes"
   docker compose run --rm --no-deps -T "$SERVICE" restore "/backup/$ARCHIVE_NAME" </dev/null ||
     die "The restore failed." "The output above shows the cause. The volumes are empty now; the archive" \
       "is unchanged." "See https://stefgo.github.io/samba-ad/troubleshooting/"

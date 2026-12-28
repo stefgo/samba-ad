@@ -31,10 +31,32 @@ chmod 700 "$TARGET"
 find "$TARGET" -maxdepth 1 -type f \( -name 'samba-backup-*.tar.bz2' -o -name 'volumes-*.tar.gz' \) \
   -exec chmod 600 {} +
 
+exec 9> /run/samba-ad-backup.lock
+flock -n 9 || { echo "ERROR: Another backup is running." >&2; exit 1; }
+
+# A backup that fails, e.g. for lack of space, must not keep the space. It is
+# written to a folder of its own; Samba also copies its databases next to the
+# originals first. This runs before a backup as well: nothing can clean up
+# after a container that was killed.
+remove_unfinished() {
+  find "$TARGET" -mindepth 1 -maxdepth 1 \
+    \( -name 'INCOMPLETEsambabackupfile*' -o -name 'INCOMPLETE-*' \) -exec rm -rf {} +
+  find /var/lib/samba /etc/samba -name sysvol -prune -o -type f -name '*.bak-offline' -exec rm -f {} +
+}
+remove_unfinished
+trap remove_unfinished EXIT
+trap 'exit 1' HUP INT TERM
+work=$(mktemp -d "$TARGET/INCOMPLETE-backup-XXXXXX")
+
 # Lists every file it adds; only the result matters here
-samba-tool domain backup offline --targetdir="$TARGET" 2>&1 | grep -vE '^ +(adding|skipping) '
-archive=$(find "$TARGET" -maxdepth 1 -name 'samba-backup-*.tar.bz2' -printf '%T@ %p\n' |
-  sort -n | tail -n 1 | cut -d' ' -f2-)
+samba-tool domain backup offline --targetdir="$work" 2>&1 | grep -vE '^ +(adding|skipping) ' || {
+  remove_unfinished
+  echo "ERROR: The backup failed (see above); nothing was kept of it. Free space: $(df -h --output=avail "$TARGET" | tail -n 1 | tr -d ' ')" >&2
+  exit 1
+}
+archive=$(find "$work" -maxdepth 1 -name 'samba-backup-*.tar.bz2')
+mv "$archive" "$TARGET/"
+archive=$TARGET/${archive##*/}
 echo "Backup written: backup/${archive##*/} ($(du -h "$archive" | cut -f1))"
 
 if [ -n "$keep" ]; then

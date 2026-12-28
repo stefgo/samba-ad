@@ -122,6 +122,19 @@ archive=$(docker exec "$NAME" bash -c 'echo /backup/samba-backup-*.tar.bz2')
 docker exec "$NAME" samba-tool user add smoke-after "$PASSWORD"
 after=$(user_sid smoke-after)
 
+step "A backup that fails leaves nothing behind"
+docker exec "$NAME" bash -c 'mkdir /backup/INCOMPLETEsambabackupfileold && touch /backup/INCOMPLETEsambabackupfileold/x'
+# No file larger than 200 KB stands in for a full disk
+if output=$(docker exec "$NAME" bash -c 'trap "" XFSZ; ulimit -f 200; backup' 2>&1); then
+  echo "$output"
+  failed "the backup did not fail"
+fi
+grep "nothing was kept of it" <<< "$output" || { echo "$output"; failed "it failed for another reason"; }
+if docker exec "$NAME" find /backup /var/lib/samba \( -name 'INCOMPLETE*' -o -name '*.bak-offline' \) | grep .; then
+  failed "the backup left unfinished files"
+fi
+[ "$(docker exec "$NAME" bash -c 'ls /backup/samba-backup-* | wc -l')" -eq 1 ] || failed "an archive is missing, or one too many"
+
 step "Archives that must not be restored are refused"
 docker exec "$NAME" bash -c "head -c 200000 $archive > /backup/damaged.tar.bz2"
 refused "cannot be read" "$IMAGE" check-restore /backup/damaged.tar.bz2
@@ -132,6 +145,12 @@ refused "set up already" "$IMAGE" restore "$archive"
 
 step "A wrong name of the domain is refused with the right one"
 docker rm -f "$NAME" >/dev/null
+refused "Set SAMBA_WORKGROUP=SMOKE in .env" -e SAMBA_WORKGROUP=OTHER "$IMAGE"
+# An image that kept no smb.conf of the setup leaves the last one
+docker run --rm "${common[@]}" "$IMAGE" mv /etc/samba/smb.conf.provisioned /etc/samba/moved
+refused "Set SAMBA_WORKGROUP=SMOKE in .env" -e SAMBA_WORKGROUP=OTHER "$IMAGE"
+
+step "Restore into empty volumes"
 docker volume rm "$NAME-etc" "$NAME-lib" >/dev/null
 others=$(docker run --rm "${common[@]}" "$IMAGE" check-restore "$archive")
 [ -z "$others" ] || failed "it reports other domain controllers: $others"

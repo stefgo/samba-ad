@@ -21,6 +21,22 @@ Nothing inside an HTML comment is published.
   existing ones included after the next `backup`.
 - Every image restores a backup of its test domain before it is published.
 
+### A way back from a bad update
+
+- **Every build of a release keeps a tag of its own**, e.g. `1.1.0-20270104-0949`. `1.1.0`,
+  `1.1` and `latest` move with every package update; until now, the image before it was
+  deleted. [Roll back](https://stefgo.github.io/samba-ad/operation/#roll-back)
+
+### Fixes
+
+- A backup that fails, e.g. on a full disk, no longer leaves an unfinished archive behind
+  that keeps the disk full, nor copies of Samba's databases. The next backup removes those
+  of earlier versions.
+- `init.sh` also deletes volumes that Docker Compose did not create, e.g. after a volume
+  archive was restored. It stopped halfway before and claimed that the volumes were empty.
+- If `SAMBA_WORKGROUP` does not match the domain, the container names the right value
+  instead of restarting forever, e.g. after a join without it.
+
 ### Upgrading
 
 Update the repository as well, `init.sh` is not part of the image. A job that copies the
