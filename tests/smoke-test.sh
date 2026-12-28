@@ -130,7 +130,7 @@ refused "is of the domain SMOKE.TEST" -e SAMBA_REALM=OTHER.TEST "$IMAGE" check-r
 refused "DC1 ($ADDRESS) is running" "$IMAGE" check-restore "$archive"
 refused "set up already" "$IMAGE" restore "$archive"
 
-step "Restore into empty volumes"
+step "A wrong name of the domain is refused with the right one"
 docker rm -f "$NAME" >/dev/null
 docker volume rm "$NAME-etc" "$NAME-lib" >/dev/null
 others=$(docker run --rm "${common[@]}" "$IMAGE" check-restore "$archive")

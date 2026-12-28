@@ -140,6 +140,11 @@ start() {
     fail "SAMBA_REALM is $REALM, but this domain controller belongs to $provisioned." \
       "Correct SAMBA_REALM in .env, or set up the DC anew with ./init.sh."
   fi
+  provisioned=$(provisioned_workgroup)
+  if [ -n "$provisioned" ] && [ "$provisioned" != "$SAMBA_WORKGROUP" ]; then
+    fail "SAMBA_WORKGROUP is $SAMBA_WORKGROUP, but this domain controller belongs to $provisioned." \
+      "Set SAMBA_WORKGROUP=$provisioned in .env, then run: docker compose up -d"
+  fi
   check_ports
   set_host_entry
   write_configs

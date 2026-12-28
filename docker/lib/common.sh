@@ -429,6 +429,17 @@ provisioned_realm() {
     /var/lib/samba/private/krb5.conf 2>/dev/null | head -n 1
 }
 
+# The NetBIOS name of the domain, from the smb.conf of the setup; from the last
+# one written if the setup was done by an image that did not keep it
+provisioned_workgroup() {
+  local file
+  for file in /etc/samba/smb.conf.provisioned /etc/samba/smb.conf; do
+    [ -f "$file" ] || continue
+    sed -n 's/^[[:space:]]*workgroup[[:space:]]*=[[:space:]]*//Ip' "$file" | head -n 1 | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]'
+    return
+  done
+}
+
 # Asks the rootDSE of a DC, which answers without credentials. Prints
 # "<naming context> <seconds the local clock is ahead>".
 query_peer() {

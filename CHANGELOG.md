@@ -31,6 +31,9 @@ The volumes stay; `.env` has to be adapted, `docker compose up -d` then starts a
   `SAMBA_DNS_FORWARDERS`, `WORKGROUP` → `SAMBA_WORKGROUP`. `SAMBA_VIRTUAL_ADDRESS` is split
   into `SAMBA_DNS_VIRTUAL_ADDRESSES` (BIND) and `SAMBA_LDAP_VIRTUAL_ADDRESSES` (haproxy);
   set both to the old address to keep its behaviour. `SAMBA_HOST_NAME` is gone: the host name of the host is used.
+- The default of the domain name changed from `HOME` to the first part of `SAMBA_REALM`.
+  Without `WORKGROUP` in `.env` until now, set `SAMBA_WORKGROUP=HOME`; otherwise the domain
+  controller does not start.
 - Take `compose.yaml` and `init.sh` from this release; `restore-gpo-folders.sh` is now a
   command of the image (`docker compose exec samba-dc restore-gpo-folders`).
 - New, with the old behaviour as default: `SAMBA_LDAP_REQUIRE_STRONG_AUTH=no`.
