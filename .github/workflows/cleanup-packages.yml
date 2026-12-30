@@ -29,7 +29,7 @@ jobs:
       # dataaxiom/ghcr-cleanup-action knows what a manifest child is: an
       # untagged child of a tagged multi-arch image is not deleted
       - name: Delete unwanted versions
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           packages: samba-ad
           delete-untagged: true
@@ -49,7 +49,7 @@ jobs:
       # after a long time without an update, too. An image that still has another
       # tag of a release is left alone.
       - name: Delete old builds of the releases
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           packages: samba-ad
           use-regex: true
@@ -61,7 +61,7 @@ jobs:
           validate: true
           dry-run: ${{ inputs.dry_run || false }}
 
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
